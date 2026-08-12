@@ -25,8 +25,36 @@ function message(id,t){$(id).textContent=t;$(id).style.display=t?"block":"none"}
 async function auth(){let s=await sb.auth.getSession();if(s.data.session){user=s.data.session.user;return true}let r=await sb.auth.signInAnonymously();if(r.error){message("ge","Supabase Anonymous Auth를 켜주세요: Authentication → Providers → Anonymous Sign-Ins");return false}user=r.data.user;return true}
 function reset(){clearTimeout(timer);state="idle";$("game").className="game";$("gt").textContent="START";$("gs").textContent="클릭해서 시작";$("retry").style.display="none"}
 function begin(){reset();state="wait";$("game").className="game ready";$("gt").textContent="READY";$("gs").textContent="초록색이 될 때까지 기다리세요";timer=setTimeout(()=>{state="go";start=performance.now();$("game").className="game go";$("gt").textContent="CLICK!";$("gs").textContent="지금 클릭"},1200+Math.random()*2800)}
-async function clickGame(){if(state==="idle"){begin();return}if(state==="wait"){clearTimeout(timer);state="idle";$("gt").textContent="너무 빨라요!";$("gs").textContent="다시 클릭해서 도전";$("retry").style.display="block";return}if(state==="go"){let ms=Math.round(performance.now()-start);state="idle";const r=await sb.from("reaction_scores").insert({nickname:nick,user_id:user.id,reaction_ms:ms});if(r.error){message("ge",r.error.message);return}$("ms").textContent=ms+" ms";$("msg").textContent=ms<200?"SUPEX급! 엄청난 반응속도입니다.":ms<300?"매우 빠릅니다!":"한 번 더 도전해서 기록을 줄여보세요.";show("result")}}
+async function clickGame(){if(state==="idle"){begin();return}if(state==="wait"){clearTimeout(timer);state="idle";$("gt").textContent="너무 빨라요!";$("gs").textContent="다시 클릭해서 도전";$("retry").style.display="block";return}if(state==="go"){
+  let ms=Math.round(performance.now()-start);
+  state="idle";
+  if(!user){
+    const ok=await auth();
+    if(!ok){
+      message("ge","로그인 준비에 실패했습니다. Supabase의 Anonymous Auth 설정을 확인해주세요.");
+      $("retry").style.display="block";
+      return;
+    }
+  }
+  const r=await sb.from("reaction_scores").insert({nickname:nick,user_id:user.id,reaction_ms:ms});
+  if(r.error){
+    message("ge","점수 저장 실패: "+r.error.message);
+    $("retry").style.display="block";
+    return;
+  }
+  $("ms").textContent=ms+" ms";
+  $("msg").textContent=ms<200?"SUPEX급! 엄청난 반응속도입니다.":ms<300?"매우 빠릅니다!":"한 번 더 도전해서 기록을 줄여보세요.";
+  show("result");
+}}
 async function load(){let r=await sb.from("reaction_scores").select("nickname,reaction_ms,created_at").order("reaction_ms",{ascending:true}).limit(500);if(r.error){$("tbody").innerHTML="<tr><td colspan=3>랭킹 오류</td></tr>";return}let m=new Map();r.data.forEach(x=>{let n=x.nickname.trim();if(!m.has(n)||x.reaction_ms<m.get(n).reaction_ms)m.set(n,x)});let a=[...m.values()].sort((x,y)=>x.reaction_ms-y.reaction_ms);$("tbody").innerHTML=a.slice(0,100).map((x,i)=>"<tr><td>"+(i+1)+"</td><td>"+x.nickname.replace(/[&<>]/g,"")+"</td><td>"+x.reaction_ms+" ms</td></tr>").join("")||"<tr><td colspan=3>아직 기록이 없습니다.</td></tr>"}
-$("start").onclick=()=>show("nick");$("save").onclick=async()=>{let n=$("nickname").value.trim();if(!n){message("ne","닉네임을 입력해주세요.");return}message("ne","");if(!(await auth())){message("ne","참가자 인증에 실패했습니다. Supabase의 Anonymous Sign-Ins가 켜져 있는지 확인해주세요.");return}nick=n;localStorage.setItem("supex_nickname",n);show("gameScreen");reset()};$("game").onclick=clickGame;$("retry").onclick=begin;$("again").onclick=()=>{show("gameScreen");reset()};$("rAgain").onclick=()=>{show("gameScreen");reset()};$("rank").onclick=async()=>{show("ranking");load()};$("resultRank").onclick=async()=>{show("ranking");load()};$("refresh").onclick=load;
-(async()=>{let n=localStorage.getItem("supex_nickname");if(n){$("nickname").value=n;nick=n}auth().catch(()=>{});sb.channel("scores").on("postgres_changes",{event:"INSERT",schema:"public",table:"reaction_scores"},()=>{if($("ranking").classList.contains("active"))load()}).subscribe()})();
+$("start").onclick=()=>{message("ne","");show("nick")};$("save").onclick=()=>{let n=$("nickname").value.trim();if(!n){message("ne","닉네임을 입력해주세요.");return}nick=n;localStorage.setItem("supex_nickname",n);show("gameScreen");reset()};$("game").onclick=clickGame;$("retry").onclick=begin;$("again").onclick=()=>{show("gameScreen");reset()};$("rAgain").onclick=()=>{show("gameScreen");reset()};$("rank").onclick=async()=>{show("ranking");load()};$("resultRank").onclick=async()=>{show("ranking");load()};$("refresh").onclick=load;
+(async()=>{
+  let n=localStorage.getItem("supex_nickname");
+  if(n){$("nickname").value=n;nick=n}
+  try{
+    sb.channel("scores").on("postgres_changes",{event:"INSERT",schema:"public",table:"reaction_scores"},()=>{
+      if($("ranking").classList.contains("active"))load()
+    }).subscribe();
+  }catch(e){console.warn("실시간 랭킹 연결 실패:",e)}
+})();
 </script></body></html>
